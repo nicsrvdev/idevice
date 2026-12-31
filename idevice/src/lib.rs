@@ -311,8 +311,15 @@ impl Idevice {
     /// # Errors
     /// Returns `IdeviceError` if the protocol sequence isn't followed correctly
     pub async fn rsd_checkin(&mut self) -> Result<(), IdeviceError> {
+        // Service streams are constructed with an empty label;
+        // the check-in still announces a non-empty one.
+        let label = if self.label.is_empty() {
+            "livestore-rsd".to_string()
+        } else {
+            self.label.clone()
+        };
         let req = plist!({
-            "Label": self.label.clone(),
+            "Label": label,
             "ProtocolVersion": "2",
             "Request": "RSDCheckin",
         });
