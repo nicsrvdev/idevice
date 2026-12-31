@@ -45,15 +45,11 @@ pub struct RemoteXpcClient<R: ReadWrite> {
 /// hostname when one is readable; otherwise generated once
 /// per process.
 fn stable_handshake_uuid() -> uuid::Uuid {
-    static UUID: std::sync::OnceLock<uuid::Uuid> =
-        std::sync::OnceLock::new();
+    static UUID: std::sync::OnceLock<uuid::Uuid> = std::sync::OnceLock::new();
     *UUID.get_or_init(|| {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(name) = hostname() {
-            return uuid::Uuid::new_v3(
-                &uuid::Uuid::NAMESPACE_DNS,
-                name.as_bytes(),
-            );
+            return uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_DNS, name.as_bytes());
         }
         uuid::Uuid::new_v4()
     })
@@ -62,12 +58,7 @@ fn stable_handshake_uuid() -> uuid::Uuid {
 #[cfg(all(not(windows), not(target_arch = "wasm32")))]
 fn hostname() -> Option<String> {
     let mut buf = [0u8; 256];
-    let rc = unsafe {
-        libc::gethostname(
-            buf.as_mut_ptr() as *mut libc::c_char,
-            buf.len(),
-        )
-    };
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
     if rc != 0 {
         return None;
     }
