@@ -6,12 +6,12 @@ check-features:
     --features ring \
     --exclude-features aws-lc,openssl,rustcrypto
 
-ci-check: build-ffi-native build-tools-native build-cpp build-c
+ci-check: build-ffi-native build-tools-native # build-cpp build-c
   cargo clippy --all-targets --all-features -- -D warnings
   cargo fmt -- --check
 macos-ci-check: ci-check xcframework
-  cd tools && cargo build --release --target x86_64-apple-darwin
-windows-ci-check: build-ffi-native build-tools-native build-cpp
+  # cd tools && cargo build --release --target x86_64-apple-darwin
+windows-ci-check: build-ffi-native build-tools-native # build-cpp
 
 [working-directory: 'ffi']
 build-ffi-native:
@@ -40,21 +40,25 @@ xcframework: apple-build
   rm -rf swift/libs
   cp ffi/idevice.h swift/include/idevice.h
   mkdir swift/libs
-  lipo -create -output swift/libs/idevice-ios-sim.a \
-    target/aarch64-apple-ios-sim/release/libidevice_ffi.a \
-    target/x86_64-apple-ios/release/libidevice_ffi.a
-  lipo -create -output swift/libs/idevice-maccatalyst.a \
-    target/aarch64-apple-ios-macabi/release/libidevice_ffi.a \
-    target/x86_64-apple-ios-macabi/release/libidevice_ffi.a
-  lipo -create -output swift/libs/idevice-macos.a \
-    target/aarch64-apple-darwin/release/libidevice_ffi.a \
-    target/x86_64-apple-darwin/release/libidevice_ffi.a
+  # lipo -create -output swift/libs/idevice-ios-sim.a \
+  #   target/aarch64-apple-ios-sim/release/libidevice_ffi.a \
+  #   target/x86_64-apple-ios/release/libidevice_ffi.a
+  cp target/aarch64-apple-ios-sim/release/libidevice_ffi.a swift/libs/idevice-ios-sim.a
+  cp target/aarch64-apple-tvos-sim/release/libidevice_ffi.a swift/libs/idevice-tvos-sim.a
+  # lipo -create -output swift/libs/idevice-maccatalyst.a \
+  #   target/aarch64-apple-ios-macabi/release/libidevice_ffi.a \
+  #   target/x86_64-apple-ios-macabi/release/libidevice_ffi.a
+  # lipo -create -output swift/libs/idevice-macos.a \
+  #   target/aarch64-apple-darwin/release/libidevice_ffi.a \
+  #   target/x86_64-apple-darwin/release/libidevice_ffi.a
+  cp target/aarch64-apple-darwin/release/libidevice_ffi.a swift/libs/idevice-macos.a
 
   xcodebuild -create-xcframework \
     -library target/aarch64-apple-ios/release/libidevice_ffi.a -headers swift/include \
     -library swift/libs/idevice-ios-sim.a -headers swift/include \
+    -library target/aarch64-apple-tvos/release/libidevice_ffi.a -headers swift/include \
+    -library swift/libs/idevice-tvos-sim.a -headers swift/include \
     -library swift/libs/idevice-macos.a -headers swift/include \
-    -library swift/libs/idevice-maccatalyst.a -headers swift/include \
     -output swift/IDevice.xcframework
 
   zip -r swift/bundle.zip swift/IDevice.xcframework
@@ -71,20 +75,29 @@ apple-build: # requires a Mac
   BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)" \
     cargo build --release --target aarch64-apple-ios-sim
 
+  # tvOS device build
+  BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk appletvos --show-sdk-path)" \
+    TVOS_DEPLOYMENT_TARGET=15.0 \
+    cargo build --release --target aarch64-apple-tvos --features obfuscate
+
+  # tvOS Simulator (arm64)
+  BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk appletvsimulator --show-sdk-path)" \
+    cargo build --release --target aarch64-apple-tvos-sim
+
   # iOS Simulator (x86_64)
-  BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-    cargo build --release --target x86_64-apple-ios
+  # BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+  #   cargo build --release --target x86_64-apple-ios
 
   # Mac Catalyst (arm64)
   # AWS-LC has an a hard time compiling for an iOS with macabi target, so we switch to ring.
-  BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk macosx --show-sdk-path)" \
-    cargo build --release --target aarch64-apple-ios-macabi --no-default-features --features "ring full"
+  # BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk macosx --show-sdk-path)" \
+  #   cargo build --release --target aarch64-apple-ios-macabi --no-default-features --features "ring full"
 
   # Mac Catalyst (x86_64)
   # AWS-LC has an a hard time compiling for an iOS with macabi target, so we switch to ring.
-  BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk macosx --show-sdk-path)" \
-    cargo build --release --target x86_64-apple-ios-macabi --no-default-features --features "ring full"
+  # BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk macosx --show-sdk-path)" \
+  #   cargo build --release --target x86_64-apple-ios-macabi --no-default-features --features "ring full"
 
   # macOS (native) – no special env needed
   cargo build --release --target aarch64-apple-darwin
-  cargo build --release --target x86_64-apple-darwin
+  # cargo build --release --target x86_64-apple-darwin

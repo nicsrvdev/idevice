@@ -113,12 +113,34 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
     where
         Fut: std::future::Future<Output = String>,
     {
+        self.connect_with_options(pairing_file, true, pin_callback)
+            .await
+    }
+
+    pub async fn connect_with_options<Fut>(
+        &mut self,
+        pairing_file: &mut RpPairingFile,
+        pair_if_needed: bool,
+        pin_callback: impl Fn() -> Fut,
+    ) -> Result<(), IdeviceError>
+    where
+        Fut: std::future::Future<Output = String>,
+    {
         self.attempt_pair_verify().await?;
 
-        if self.validate_pairing(pairing_file).await.is_err() {
-            self.pair(pairing_file, pin_callback).await?;
+        if pairing_file.is_paired() {
+            if let Err(e) = self.validate_pairing(pairing_file).await {
+                if !pair_if_needed {
+                    return Err(e);
+                }
+            } else {
+                return Ok(());
+            }
+        } else if !pair_if_needed {
+            return Err(RemotePairingError::PairVerifyFailed.into());
         }
-        Ok(())
+
+        self.pair(pairing_file, pin_callback).await
     }
 
     /// Returns peer device info captured during this client's successful `pair()` flow.
@@ -340,6 +362,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
 
         debug!("Waiting for attemptPairVerify response");
         let response = self.inner.recv_plain().await?;
+        debug!("attemptPairVerify raw response: {response:#?}");
 
         let response = response
             .as_dictionary()
@@ -373,6 +396,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         let peer_device = peer_device::parse_peer_device_from_tlv(&tlv)?;
 
         pairing_file.alt_irk = Some(peer_device.alt_irk.clone());
+        pairing_file.generated_by = None;
         self.paired_peer_device = Some(peer_device);
 
         Ok(())
@@ -397,6 +421,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
             },
         ]);
         let tlv = R::serialize_bytes(&tlv);
+        debug!("request_pair_consent: sending setupManualPairing...");
         self.send_pairing_data(plist!({
             "data": tlv,
             "kind": "setupManualPairing",
@@ -405,7 +430,9 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         }))
         .await?;
 
+        debug!("request_pair_consent: waiting for setupManualPairing response...");
         let response = self.inner.recv_plain().await?;
+        debug!("request_pair_consent raw response: {response:#?}");
         let response = match response
             .get_by("event")
             .and_then(|x| x.get_by("_0"))
@@ -849,9 +876,10 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         let response = self.send_receive_encrypted_request(request).await?;
         debug!("createListener response: {response:#?}");
 
-        let port = response
-            .get_by("createListener")
-            .and_then(|c| c.get_by("port"))
+        let listener = find_in_plist(&response, "createListener").unwrap_or(&response);
+
+        let port = find_in_plist(listener, "port")
+            .or_else(|| find_in_plist(listener, "listenerPort"))
             .and_then(|p| p.as_unsigned_integer())
             .ok_or_else(|| {
                 IdeviceError::UnexpectedResponse(format!(
@@ -887,6 +915,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
 
     async fn receive_pairing_data(&mut self) -> Result<plist::Value, IdeviceError> {
         let response = self.inner.recv_plain().await?;
+        debug!("receive_pairing_data raw response: {response:#?}");
 
         let response = match response.get_by("event").and_then(|x| x.get_by("_0")) {
             Some(r) => r,
@@ -927,4 +956,18 @@ impl<R: RpPairingSocketProvider> std::fmt::Debug for RemotePairingClient<R> {
             .field("sending_host", &self.sending_host)
             .finish()
     }
+}
+
+fn find_in_plist<'a>(value: &'a plist::Value, target: &str) -> Option<&'a plist::Value> {
+    if let Some(dict) = value.as_dictionary() {
+        if let Some(v) = dict.get(target) {
+            return Some(v);
+        }
+        for (_, v) in dict.iter() {
+            if let Some(found) = find_in_plist(v, target) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
