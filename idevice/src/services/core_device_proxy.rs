@@ -88,7 +88,10 @@ impl CoreDeviceProxy {
         let mtu = self.tunnel.info.mtu as usize;
         let stream: Box<dyn crate::ReadWrite> = self.tunnel.into_inner();
         let mut adapter = crate::tcp::adapter::Adapter::new(Box::new(stream), our_ip, their_ip);
-        adapter.set_mss(mtu.saturating_sub(60));
+        // Cap the segment size: an uncapped MSS derived from a
+        // large negotiated MTU stalls large writes inside the
+        // tunnel while small frames pass.
+        adapter.set_mss(mtu.min(8192).saturating_sub(60));
         Ok(adapter)
     }
 }
