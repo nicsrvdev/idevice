@@ -37,6 +37,52 @@ pub struct RemoteXpcClient<R: ReadWrite> {
     next_outbound_file_stream: u32,
 }
 
+/// One handshake UUID per host, stable across tunnels and
+/// processes: the device remembers the last RSD peer UUID
+/// and a different UUID closes the service listeners of
+/// tunnels opened earlier, so a fresh random UUID per
+/// handshake can kill a sibling tunnel. Derived from the
+/// hostname when one is readable; otherwise generated once
+/// per process.
+fn stable_handshake_uuid() -> uuid::Uuid {
+    static UUID: std::sync::OnceLock<uuid::Uuid> =
+        std::sync::OnceLock::new();
+    *UUID.get_or_init(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(name) = hostname() {
+            return uuid::Uuid::new_v3(
+                &uuid::Uuid::NAMESPACE_DNS,
+                name.as_bytes(),
+            );
+        }
+        uuid::Uuid::new_v4()
+    })
+}
+
+#[cfg(all(not(windows), not(target_arch = "wasm32")))]
+fn hostname() -> Option<String> {
+    let mut buf = [0u8; 256];
+    let rc = unsafe {
+        libc::gethostname(
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&b| b == 0)?;
+    if end == 0 {
+        return None;
+    }
+    String::from_utf8(buf[..end].to_vec()).ok()
+}
+
+#[cfg(any(windows, target_arch = "wasm32"))]
+fn hostname() -> Option<String> {
+    None
+}
+
 impl<R: ReadWrite> RemoteXpcClient<R> {
     pub async fn new(socket: R) -> Result<Self, IdeviceError> {
         Ok(Self {
@@ -94,7 +140,7 @@ impl<R: ReadWrite> RemoteXpcClient<R> {
         let msg = xpc!({
             "MessageType": "Handshake",
             "MessagingProtocolVersion": 7u64,
-            "UUID": uuid::Uuid::new_v4(),
+            "UUID": stable_handshake_uuid(),
             "Properties": {
                 "RemoteXPCVersionFlags": REMOTE_XPC_VERSION_FLAGS,
                 "SensitivePropertiesVisible": true,
